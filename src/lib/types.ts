@@ -516,3 +516,39 @@ export interface AITemplateBuilderResponse {
     imagePrompt?: string;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Sales copilot (supabase/migrations/20261206000000_sales_drafts.sql)
+// ---------------------------------------------------------------------------
+
+export type SalesDraftKind = "opener" | "reply" | "follow_up";
+export type SalesDraftSource = "conversation" | "transcript";
+export type SalesDraftStatus = "pending" | "used" | "edited" | "rejected";
+
+export interface SalesDraftVariant {
+  text: string;
+  rationale: string;
+  /** Lint warnings for this variant (blocking issues are dropped, not shown). */
+  warnings: string[];
+}
+
+export interface SalesDraft {
+  id: string;
+  restaurant_id: string;
+  conversation_id: string | null;
+  source: SalesDraftSource;
+  kind: SalesDraftKind;
+  situation: string;
+  variants: SalesDraftVariant[];
+  warnings: string[];
+  exemplar_ids: string[];
+  model: string;
+  prompt_version: string;
+  status: SalesDraftStatus;
+  chosen_variant: number | null;
+  final_text: string | null;
+  feedback_note: string | null;
+  created_by_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
