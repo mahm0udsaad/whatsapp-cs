@@ -2,7 +2,7 @@
 
 Status: MVP prototype on branch `claude/sales-ai-agent-14ca1a`. Not deployed, migration not applied.
 
-**Built:** `sales-signals.ts`, `sales-playbook.ts` (with the confirmed price list), `sales-copilot.ts`, `sales-copilot-service.ts` (all with tests); the dashboard and mobile `draft` + feedback routes and a mobile `status` route; the `sales_drafts` migration and types; the **mobile UI** (a "اقترح رد" button in the conversation composer and a paste screen). **Not built:** the web dashboard UI (reps use the mobile app, decision 5), CRM reads (decision 6, waiting for access).
+**Built:** `sales-signals.ts`, `sales-playbook.ts` (with the confirmed price list), `sales-copilot.ts`, `sales-copilot-service.ts` (all with tests); the dashboard and mobile `draft` + feedback routes and a mobile `status` route; the `sales_drafts` migration and types; the **mobile UI** (a "اقترح رد" button in the conversation composer and a paste screen). **Not built:** the web dashboard UI (reps use the mobile app, decision 5), CRM reads (decision 6, skipped for now).
 
 **To switch it on:** apply the migration, set `SALES_COPILOT_RESTAURANT_IDS` to the Nehgz Hub restaurant id on Vercel (optionally `SALES_COPILOT_MODEL` / `SALES_COPILOT_PRICE_BOOK`), deploy, and ship the mobile change (pure JS, no new native modules, so it is OTA-safe). Every other tenant sees nothing: the button and the paste entry only render when `/api/mobile/sales-copilot/status` says `enabled`.
 Read first: [analysis-2026-12.md](analysis-2026-12.md).
@@ -87,7 +87,7 @@ Each exemplar is tagged with the situations it fits and with its outcome (`won` 
 
 ## 5. What is deliberately not in the MVP
 - Pulling chats out of WhatsApp Business automatically (declined, decision 1).
-- Writing to the CRM. Reading it waits for access (decision 6).
+- Reading or writing the CRM (decision 6, skipped for now).
 - Auto-sending, scheduled follow-ups, campaign creation.
 - A web dashboard UI (the API exists; reps use the mobile app).
 
@@ -100,5 +100,5 @@ Each exemplar is tagged with the situations it fits and with its outcome (`won` 
 | 3 | Marketing promise | **A consultation marketing plan only.** | Rule wording: "خطة تسويقية استشارية فقط (نعطيه خطة ونصائح، والتنفيذ عليه)". The lint still warns on "نسوّق لك / ندير إعلاناتك / نضمن لك". |
 | 4 | Label meaning | **عميل حالي = paying clients; مهتم = leads.** | عميل حالي is the `won` outcome; مهتم is `engaged`, not won. Matches the analysis. |
 | 5 | Where the reps type | **The mobile app.** | The UI is built in the Expo app (suggest-reply sheet in the conversation screen plus a paste screen), not the web dashboard. The web route stays for later. |
-| 6 | CRM read access | **Yes.** | Pending: the CRM is a separate Supabase project that our connector cannot see. Needs a read-only key or the project added to the org. Not used by the MVP. |
+| 6 | CRM read access | **Yes, but skipped for now** (2026-12-07). | The CRM is a separate Supabase project that our connector cannot see. When picked up again it needs a read-only key or the project added to the org; it would join deal stage and loss reason to leads by phone number. Not used by the MVP. |
 | 7 | Stop sending passwords/OTPs over WhatsApp | **Yes.** | `lintDraft` blocks any draft that asks for or contains credentials or a code; onboarding should send a set-password link instead. |
