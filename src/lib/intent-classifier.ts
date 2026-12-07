@@ -7,6 +7,7 @@
  */
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { thinkingOff, withGeminiFallback } from "@/lib/ai-models";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_GEMINI_API_KEY!);
 
@@ -60,9 +61,14 @@ Output ONLY this JSON (no markdown, no explanation):
 {"intent":"reservation"|"escalation"|"none","details":"..."}`;
 
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-3.1-flash-lite-preview" });
-    const result = await model.generateContent(prompt);
-    const raw = result.response.text().trim();
+    const raw = await withGeminiFallback("intent-classifier", async (modelName) => {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        generationConfig: { ...thinkingOff(modelName) } as Record<string, unknown>,
+      });
+      const result = await model.generateContent(prompt);
+      return result.response.text().trim();
+    });
 
     // Strip any markdown code fences just in case
     const jsonStr = raw.replace(/^```json?\s*/i, "").replace(/```\s*$/i, "").trim();

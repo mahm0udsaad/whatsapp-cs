@@ -14,11 +14,11 @@
  * Failure is always non-fatal — callers fire-and-forget. Column stays null.
  */
 import { GoogleGenerativeAI, SchemaType, type Schema } from "@google/generative-ai";
+import { thinkingOff, withGeminiFallback } from "@/lib/ai-models";
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 
 const apiKey = process.env.GOOGLE_GEMINI_API_KEY;
 const genAI = apiKey ? new GoogleGenerativeAI(apiKey) : null;
-const MODEL_NAME = "gemini-3.1-flash-lite-preview";
 
 export type IntentKind =
   | "booking"
@@ -143,18 +143,20 @@ export async function extractOrderIntent(args: {
 
     const prompt = `${PROMPT_HEADER}\n\nCONVERSATION:\n${transcript}${reasonLine}\n\nReturn JSON only.`;
 
-    const model = genAI.getGenerativeModel({
-      model: MODEL_NAME,
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: INTENT_SCHEMA,
-        maxOutputTokens: 512,
-        thinkingConfig: { thinkingBudget: 0 },
-      } as Record<string, unknown>,
+    const client = genAI;
+    const raw = await withGeminiFallback("extract-order-intent", async (modelName) => {
+      const model = client.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: INTENT_SCHEMA,
+          maxOutputTokens: 512,
+          ...thinkingOff(modelName),
+        } as Record<string, unknown>,
+      });
+      const result = await model.generateContent(prompt);
+      return result.response.text().trim();
     });
-
-    const result = await model.generateContent(prompt);
-    const raw = result.response.text().trim();
     const parsed = JSON.parse(raw) as Omit<ExtractedIntent, "extracted_at">;
 
     return { ...parsed, extracted_at: new Date().toISOString() };

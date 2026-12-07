@@ -15,9 +15,9 @@
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 import { getRestaurantForUserId } from "@/lib/tenant";
 import {
-  createGeminiComplete,
+  createGeminiCompleteWithFallback,
   generateSalesDrafts,
-  SALES_COPILOT_DEFAULT_MODEL,
+  salesCopilotModel,
   type CompleteFn,
   type LeadContext,
   type SalesDraftResult,
@@ -169,7 +169,7 @@ export async function createSalesDraftForUser(
     return fail(400, "conversationId or transcript required");
   }
 
-  const model = deps.model || process.env.SALES_COPILOT_MODEL || SALES_COPILOT_DEFAULT_MODEL;
+  const model = deps.model || salesCopilotModel();
   const result = await generateSalesDrafts(
     {
       messages,
@@ -180,7 +180,7 @@ export async function createSalesDraftForUser(
       lead: body.lead,
       priceBook: loadPriceBook(),
     },
-    { complete: deps.complete ?? createGeminiComplete(model), model }
+    { complete: deps.complete ?? createGeminiCompleteWithFallback(model), model }
   );
 
   // Best-effort log for evaluation. The migration may not be applied yet;

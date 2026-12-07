@@ -11,8 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveCurrentRestaurantForAdmin } from "@/lib/mobile-auth";
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 import { incrementAiUsage, getAiUsage } from "@/lib/ai-usage";
+import { geminiModelChain, thinkingOff } from "@/lib/ai-models";
 
-const GEMINI_TEXT_MODEL = "gemini-2.5-flash";
 
 interface CaptionBody {
   hint?: string;
@@ -102,20 +102,27 @@ ${platformGuide}
 أعد فقط JSON بهذا الشكل بدون أي شرح إضافي:
 {"captions": ["...", "...", "..."]}`;
 
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TEXT_MODEL}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" },
-        }),
-      }
-    );
-  } catch {
+  // Primary model, then the fallback (503 "high demand" is the usual failure).
+  let res: Response | null = null;
+  for (const model of geminiModelChain()) {
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json", ...thinkingOff(model) },
+          }),
+        }
+      );
+    } catch {
+      res = null;
+    }
+    if (res?.ok) break;
+  }
+  if (!res) {
     return NextResponse.json({ error: "AI service unreachable" }, { status: 502 });
   }
 

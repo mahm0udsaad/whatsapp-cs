@@ -13,6 +13,12 @@
  */
 
 import {
+  DEFAULT_GEMINI_TEXT_MODEL,
+  geminiFallbackModel,
+  geminiTextModel,
+  thinkingOff,
+} from "./ai-models";
+import {
   classifySalesSituation,
   normalizeDigits,
   type SalesMessage,
@@ -31,7 +37,12 @@ import type { SalesDraftKind, SalesDraftVariant } from "./types";
 
 export const SALES_COPILOT_PROMPT_VERSION = `sales-copilot-v1/${SALES_PLAYBOOK_VERSION}`;
 export const SALES_AGENT_PROMPT_VERSION = `sales-agent-v1/${SALES_PLAYBOOK_VERSION}`;
-export const SALES_COPILOT_DEFAULT_MODEL = "gemini-3.1-flash-lite-preview";
+/** Default model; the env chain (SALES_COPILOT_MODEL → GEMINI_TEXT_MODEL) wins. */
+export const SALES_COPILOT_DEFAULT_MODEL = DEFAULT_GEMINI_TEXT_MODEL;
+
+export function salesCopilotModel(env: Record<string, string | undefined> = process.env): string {
+  return env.SALES_COPILOT_MODEL?.trim() || geminiTextModel(env);
+}
 
 /** Max messages of history put in the prompt (most recent). */
 const HISTORY_LIMIT = 30;
@@ -405,9 +416,7 @@ export async function generateSalesDrafts(
  * unit tests (which inject a fake `complete`) never touch the network or need
  * GOOGLE_GEMINI_API_KEY.
  */
-export function createGeminiComplete(
-  modelName: string = process.env.SALES_COPILOT_MODEL || SALES_COPILOT_DEFAULT_MODEL
-): CompleteFn {
+export function createGeminiComplete(modelName: string = salesCopilotModel()): CompleteFn {
   return async ({ system, prompt }) => {
     const [{ generateText, Output }, { createGoogleGenerativeAI }] = await Promise.all([
       import("ai"),
@@ -424,9 +433,36 @@ export function createGeminiComplete(
       temperature: 0.7,
       maxOutputTokens: 900,
       providerOptions: {
-        google: { thinkingConfig: { thinkingBudget: 0 } },
+        google: { ...thinkingOff(modelName) },
       },
     });
     return text;
   };
+}
+
+/** Try `primary`; on any error (503 "high demand", 429, …) try `fallback`. */
+export function withFallback(primary: CompleteFn, fallback: CompleteFn | null): CompleteFn {
+  return async (args) => {
+    try {
+      return await primary(args);
+    } catch (e) {
+      if (!fallback) throw e;
+      console.warn(
+        "[sales-copilot] primary model failed, trying fallback:",
+        e instanceof Error ? e.message.slice(0, 200) : e
+      );
+      return fallback(args);
+    }
+  };
+}
+
+/** Gemini with the shared fallback model (GEMINI_FALLBACK_MODEL). */
+export function createGeminiCompleteWithFallback(
+  primaryModel: string = salesCopilotModel(),
+  fallbackModel: string | null = geminiFallbackModel()
+): CompleteFn {
+  return withFallback(
+    createGeminiComplete(primaryModel),
+    fallbackModel && fallbackModel !== primaryModel ? createGeminiComplete(fallbackModel) : null
+  );
 }

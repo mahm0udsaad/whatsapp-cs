@@ -6,6 +6,7 @@ import {
   type Schema,
 } from "@google/generative-ai";
 import { GoogleAICacheManager } from "@google/generative-ai/server";
+import { geminiFallbackModel, geminiTextModel, thinkingOff } from "./ai-models";
 import { buildCustomerServiceSystemPrompt } from "./customer-service";
 import type { AvailableLabel, GeminiResponse, InteractiveReply } from "./types";
 
@@ -85,7 +86,9 @@ async function isOffTopic(
   );
 }
 
-const MODEL_NAME = "gemini-3.1-flash-lite-preview";
+// Primary + fallback come from src/lib/ai-models.ts (env-overridable).
+const MODEL_NAME = geminiTextModel();
+const FALLBACK_MODEL_NAME = geminiFallbackModel();
 
 /**
  * Schema fed to Gemini's structured-output mode. The shape mirrors the
@@ -514,16 +517,18 @@ export async function generateGeminiResponse(
     ? `${dynamicBlock}\n\nCustomer: ${context.userMessage}`
     : context.userMessage;
 
-  const generationConfig = {
-    responseMimeType: "application/json",
-    responseSchema: REPLY_SCHEMA,
-    maxOutputTokens: 768,
-    // Gemini 3.x enables "thinking" by default, which adds 3–6s of latency
-    // before the first output token on what is effectively a structured
-    // chat reply. Disable it for this hot path — the schema + system prompt
-    // already constrain the model enough that extra deliberation is wasted.
-    thinkingConfig: { thinkingBudget: 0 },
-  } as Record<string, unknown>;
+  // Gemini 3.x enables "thinking" by default, which adds 3–6s of latency
+  // before the first output token on what is effectively a structured
+  // chat reply. Disable it for this hot path where the model allows it —
+  // the schema + system prompt already constrain the model enough.
+  const generationConfigFor = (model: string) =>
+    ({
+      responseMimeType: "application/json",
+      responseSchema: REPLY_SCHEMA,
+      maxOutputTokens: 768,
+      ...thinkingOff(model),
+    }) as Record<string, unknown>;
+  const generationConfig = generationConfigFor(MODEL_NAME);
 
   // Convert conversation history to chat format. Gemini requires history to
   // start with a 'user' message — drop leading agent messages.
@@ -580,12 +585,14 @@ export async function generateGeminiResponse(
     console.error("Stack:", errStack);
 
     // Retry once with a simpler approach if the chat-based call fails.
-    // Always uncached so we maximize the odds the retry lands.
+    // Always uncached, and on the fallback model (the usual failure is a 503
+    // "high demand" on the primary), so we maximize the odds the retry lands.
+    const retryModel = FALLBACK_MODEL_NAME ?? MODEL_NAME;
     try {
-      console.log("[gemini] Retrying with simple generateContent...");
+      console.log(`[gemini] Retrying with simple generateContent on ${retryModel}...`);
       const model = genAI.getGenerativeModel({
-        model: MODEL_NAME,
-        generationConfig,
+        model: retryModel,
+        generationConfig: generationConfigFor(retryModel),
       });
       const historyText = context.conversationHistory
         .map((msg) => `${msg.role === "user" ? "Customer" : "Assistant"}: ${msg.content}`)

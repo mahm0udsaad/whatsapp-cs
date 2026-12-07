@@ -4,6 +4,7 @@ import {
   SchemaType,
   type Schema,
 } from "@google/generative-ai";
+import { geminiModelChain, thinkingOff, withGeminiFallback } from "@/lib/ai-models";
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 import { calculateSatisfactionMetrics } from "@/lib/customer-satisfaction-metrics";
 import type {
@@ -15,9 +16,11 @@ import type {
   SatisfactionSentiment,
 } from "@/lib/customer-satisfaction-types";
 
-const MODEL =
-  process.env.CUSTOMER_SATISFACTION_MODEL ??
-  "gemini-3.1-flash-lite-preview";
+// CUSTOMER_SATISFACTION_MODEL still wins when set; otherwise the shared chain.
+const MODEL_CHAIN = process.env.CUSTOMER_SATISFACTION_MODEL
+  ? [process.env.CUSTOMER_SATISFACTION_MODEL]
+  : geminiModelChain();
+const MODEL = MODEL_CHAIN[0];
 const PROMPT_VERSION = "conversation-satisfaction-v1";
 const MAX_MESSAGES = 100;
 
@@ -421,20 +424,30 @@ export async function analyzeConversationSatisfaction(params: {
   const apiKey = process.env.GOOGLE_GEMINI_API_KEY;
   if (!apiKey) throw new Error("خدمة تحليل رضا العملاء غير مهيأة حالياً.");
 
-  const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
-    model: MODEL,
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: RESPONSE_SCHEMA,
-      temperature: 0.2,
-      maxOutputTokens: 1600,
-      thinkingConfig: { thinkingBudget: 0 },
-    } as Record<string, unknown>,
-  });
-  const result = await model.generateContent(
-    renderPrompt(conversation, messages, orders, nehgzEvents, metrics)
+  const client = new GoogleGenerativeAI(apiKey);
+  const prompt = renderPrompt(conversation, messages, orders, nehgzEvents, metrics);
+  let usedModel = MODEL;
+  const rawText = await withGeminiFallback(
+    "customer-satisfaction",
+    async (modelName) => {
+      const model = client.getGenerativeModel({
+        model: modelName,
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: RESPONSE_SCHEMA,
+          temperature: 0.2,
+          maxOutputTokens: 1600,
+          ...thinkingOff(modelName),
+        } as Record<string, unknown>,
+      });
+      const result = await model.generateContent(prompt);
+      const text = result.response.text().trim();
+      usedModel = modelName;
+      return text;
+    },
+    MODEL_CHAIN
   );
-  const raw = JSON.parse(result.response.text().trim()) as ModelAnalysis;
+  const raw = JSON.parse(rawText) as ModelAnalysis;
   const allowedEvidenceIds = new Set<string>([
     "conversation_metrics",
     ...messages.map((message) => message.id),
@@ -468,7 +481,7 @@ export async function analyzeConversationSatisfaction(params: {
       whatsapp_status: whatsappStatus,
       nehgz_status: nehgzStatus,
       input_hash: inputHash,
-      model: MODEL,
+      model: usedModel,
       prompt_version: PROMPT_VERSION,
       created_by_user_id: params.userId,
     })

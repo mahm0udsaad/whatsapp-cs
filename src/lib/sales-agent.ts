@@ -15,11 +15,13 @@
  *   with the draft so the rep can send it with one tap).
  */
 
+import { geminiFallbackModel } from "@/lib/ai-models";
 import { classifyEscalation } from "@/lib/escalation-classifier";
 import {
-  createGeminiComplete,
+  createGeminiCompleteWithFallback,
   generateSalesDrafts,
-  SALES_COPILOT_DEFAULT_MODEL,
+  salesCopilotModel,
+  withFallback,
   type CompleteFn,
   type SalesDraftResult,
 } from "@/lib/sales-copilot";
@@ -160,26 +162,8 @@ export function toSalesMessages(rows: DbMessageRow[]): SalesMessage[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Model call with a fallback (the lite preview model returns 503 under load)
-// ---------------------------------------------------------------------------
-
-export const SALES_AGENT_FALLBACK_MODEL = "gemini-2.5-flash";
-
-export function withFallback(primary: CompleteFn, fallback: CompleteFn | null): CompleteFn {
-  return async (args) => {
-    try {
-      return await primary(args);
-    } catch (e) {
-      if (!fallback) throw e;
-      console.warn(
-        "[sales-agent] primary model failed, trying fallback:",
-        e instanceof Error ? e.message.slice(0, 200) : e
-      );
-      return fallback(args);
-    }
-  };
-}
+// Model call with a fallback lives in sales-copilot.ts (shared with the copilot).
+export { withFallback };
 
 export interface RunSalesAgentInput {
   history: SalesMessage[];
@@ -194,14 +178,9 @@ export async function runSalesAgent(
   input: RunSalesAgentInput,
   deps: { complete?: CompleteFn } = {}
 ): Promise<{ decision: SalesAutoDecision; result: SalesDraftResult }> {
-  const primaryModel = process.env.SALES_AGENT_MODEL || process.env.SALES_COPILOT_MODEL || SALES_COPILOT_DEFAULT_MODEL;
-  const fallbackModel = process.env.SALES_AGENT_FALLBACK_MODEL || SALES_AGENT_FALLBACK_MODEL;
-  const complete =
-    deps.complete ??
-    withFallback(
-      createGeminiComplete(primaryModel),
-      fallbackModel && fallbackModel !== primaryModel ? createGeminiComplete(fallbackModel) : null
-    );
+  const primaryModel = process.env.SALES_AGENT_MODEL?.trim() || salesCopilotModel();
+  const fallbackModel = process.env.SALES_AGENT_FALLBACK_MODEL?.trim() || geminiFallbackModel();
+  const complete = deps.complete ?? createGeminiCompleteWithFallback(primaryModel, fallbackModel);
 
   const result = await generateSalesDrafts(
     {

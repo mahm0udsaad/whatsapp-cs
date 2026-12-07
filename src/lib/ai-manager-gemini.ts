@@ -8,6 +8,7 @@
  * Uses the same `@google/generative-ai` SDK and env var as `src/lib/gemini.ts`.
  */
 
+import { geminiFallbackModel, geminiTextModel, thinkingOff } from "@/lib/ai-models";
 import { GoogleGenerativeAI, SchemaType, type Schema } from "@google/generative-ai";
 import {
   buildAiManagerSystemPrompt,
@@ -27,7 +28,8 @@ const genAI = new GoogleGenerativeAI(apiKey);
 
 // Use the same model family as the CS path. Trading off: cheaper + faster
 // per turn matters more here because the owner is waiting synchronously.
-const MODEL_NAME = "gemini-3.1-flash-lite-preview";
+const MODEL_NAME = geminiTextModel();
+const FALLBACK_MODEL_NAME = geminiFallbackModel() ?? MODEL_NAME;
 
 const MANAGER_SCHEMA: Schema = {
   type: SchemaType.OBJECT,
@@ -86,14 +88,16 @@ export async function runAiManagerTurn(
 ): Promise<ManagerTurnResult> {
   const systemPrompt = buildAiManagerSystemPrompt(input.promptContext);
 
-  const generationConfig = {
-    responseMimeType: "application/json",
-    responseSchema: MANAGER_SCHEMA,
-  };
+  const generationConfigFor = (model: string) =>
+    ({
+      responseMimeType: "application/json",
+      responseSchema: MANAGER_SCHEMA,
+      ...thinkingOff(model),
+    }) as Record<string, unknown>;
 
   const model = genAI.getGenerativeModel({
     model: MODEL_NAME,
-    generationConfig,
+    generationConfig: generationConfigFor(MODEL_NAME),
   });
 
   // Gemini chat history: map owner -> user, assistant -> model, and drop
@@ -132,9 +136,10 @@ export async function runAiManagerTurn(
       const flat = `${systemPrompt}\n\n${
         historyText ? `Conversation so far:\n${historyText}\n\n` : ""
       }Owner: ${input.ownerMessage}`;
+      // Retry on the fallback model — the usual failure is a 503 on the primary.
       const model2 = genAI.getGenerativeModel({
-        model: MODEL_NAME,
-        generationConfig,
+        model: FALLBACK_MODEL_NAME,
+        generationConfig: generationConfigFor(FALLBACK_MODEL_NAME),
       });
       const result = await model2.generateContent(flat);
       return parseManagerTurn(result.response.text());

@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { geminiTextModel } from "./ai-models";
 import type {
   AITemplateBuilderRequest,
   AITemplateBuilderResponse,
@@ -253,7 +254,7 @@ export async function generateNextStep(
 
   const systemPrompt = buildSystemPrompt(restaurantName, collectedData);
 
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
+  const model = genAI.getGenerativeModel({ model: geminiTextModel() });
 
   // Convert messages to Gemini chat format
   const chatHistory = messages.slice(0, -1).map((msg) => ({
