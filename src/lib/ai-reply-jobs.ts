@@ -1,4 +1,11 @@
 import { escalateAiFailure } from "@/lib/ai-reply-failure";
+import {
+  isSalesAgentEnabled,
+  runSalesAgent,
+  toSalesMessages,
+  type DbMessageRow,
+  type Handoff,
+} from "@/lib/sales-agent";
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 import { buildBusinessSupportContext } from "@/lib/customer-service";
 import { generateGeminiResponse } from "@/lib/gemini";
@@ -689,7 +696,76 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
       let aiUncertain = false;
       let botLabelIds: string[] = [];
       let botNewLabels: Array<{ name: string; color?: string }> = [];
+      // AI sales agent (per tenant, SALES_AGENT_RESTAURANT_IDS): playbook-
+      // driven reply instead of the generic customer-service prompt.
+      const salesAgentOn = isSalesAgentEnabled(job.restaurant_id);
+      let salesHandoff: Handoff | null = null;
 
+      if (salesAgentOn) {
+        try {
+          const { data: historyRows } = await adminSupabaseClient
+            .from("messages")
+            .select("role, content, message_type, metadata, created_at")
+            .eq("conversation_id", job.conversation_id)
+            .order("created_at", { ascending: false })
+            .limit(40);
+          const { decision } = await runSalesAgent({
+            history: toSalesMessages(((historyRows ?? []) as DbMessageRow[]).reverse()),
+            customerMessage: inboundMessage.content,
+            knowledge: ragContext || null,
+            businessBrief: aiAgent.system_instructions || null,
+          });
+
+          if (decision.action === "escalate") {
+            await createOrder({
+              restaurantId: job.restaurant_id,
+              conversationId: job.conversation_id,
+              customerPhone:
+                (job.payload as { customerPhone?: string | null })?.customerPhone || "",
+              customerName: conversation?.customer_name ?? null,
+              type: "escalation",
+              details: inboundMessage.content,
+              aiDraftReply: decision.draft,
+              escalationReason: decision.handoff.reason,
+              priority: decision.handoff.priority,
+            });
+            await adminSupabaseClient
+              .from("ai_reply_jobs")
+              .update({
+                status: "completed",
+                processed_at: new Date().toISOString(),
+                last_error: `sales_escalated:${decision.handoff.reason}`,
+              })
+              .eq("id", job.id);
+            processed += 1;
+            continue;
+          }
+
+          responseText = decision.text;
+          reply = { type: "text", content: decision.text };
+          salesHandoff = decision.handoff;
+          console.log(
+            `[sales-agent] situation=${decision.situation} handoff=${decision.handoff?.reason ?? "none"}`
+          );
+        } catch (aiError) {
+          console.error(
+            `[sales-agent] generation failed for conversation ${job.conversation_id}; escalating to humans:`,
+            aiError instanceof Error ? aiError.message : aiError
+          );
+          await escalateAiFailure({
+            jobId: job.id,
+            restaurantId: job.restaurant_id,
+            conversationId: job.conversation_id,
+            customerPhone:
+              (job.payload as { customerPhone?: string | null })?.customerPhone || "",
+            customerName: conversation?.customer_name ?? null,
+            inboundContent: inboundMessage.content,
+            error: aiError,
+          });
+          processed += 1;
+          continue;
+        }
+      } else {
       try {
         const result = await generateGeminiResponse({
           systemPrompt:
@@ -740,6 +816,7 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
         processed += 1;
         continue;
       }
+      }
 
       // -----------------------------------------------------------------
       // Classification gates, in precedence order:
@@ -754,7 +831,9 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
       const customerPhoneForJob =
         (job.payload as { customerPhone?: string | null })?.customerPhone || "";
 
-      const isBooking = isBookingRequest(inboundMessage.content);
+      // The sales agent decides its own hand-offs (see sales-agent.ts), so the
+      // salon booking/escalation gates below are skipped for it.
+      const isBooking = !salesAgentOn && isBookingRequest(inboundMessage.content);
 
       if (isBooking) {
         // Create the reservation order synchronously so the push fires
@@ -787,7 +866,7 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
         // Fall through — we DO send the AI reply. The bot's acknowledgement
         // ("تم استلام الطلب وسنؤكد الموعد") is exactly what the customer
         // needs to see; the owner gets the push to confirm the slot.
-      } else {
+      } else if (!salesAgentOn) {
         const escalation = classifyEscalation({
           customerMessage: inboundMessage.content,
           aiReply: responseText,
@@ -939,6 +1018,22 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
         .from("conversations")
         .update({ last_message_at: new Date().toISOString() })
         .eq("id", job.conversation_id);
+
+      // Sales agent replied but a human must follow up (call, meeting,
+      // paying client, asked for a person, unsure). Created after the send so
+      // the bot's reply is already in the thread when the agent opens it.
+      if (salesHandoff) {
+        await createOrder({
+          restaurantId: job.restaurant_id,
+          conversationId: job.conversation_id,
+          customerPhone,
+          customerName: conversation?.customer_name ?? null,
+          type: "escalation",
+          details: inboundMessage.content,
+          escalationReason: salesHandoff.reason,
+          priority: salesHandoff.priority,
+        });
+      }
 
       if (botLabelIds.length > 0 || botNewLabels.length > 0) {
         await applyBotSelectedLabels({

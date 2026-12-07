@@ -30,6 +30,7 @@ import {
 import type { SalesDraftKind, SalesDraftVariant } from "./types";
 
 export const SALES_COPILOT_PROMPT_VERSION = `sales-copilot-v1/${SALES_PLAYBOOK_VERSION}`;
+export const SALES_AGENT_PROMPT_VERSION = `sales-agent-v1/${SALES_PLAYBOOK_VERSION}`;
 export const SALES_COPILOT_DEFAULT_MODEL = "gemini-3.1-flash-lite-preview";
 
 /** Max messages of history put in the prompt (most recent). */
@@ -53,6 +54,16 @@ export interface SalesDraftRequest {
   instruction?: string | null;
   priceBook?: PriceBookEntry[];
   now?: Date;
+  /**
+   * "copilot" (default): drafts a rep reviews and sends.
+   * "auto": the reply is sent to the lead as is by the bot (AI sales agent),
+   * so the prompt forbids placeholders and promises only a human can keep.
+   */
+  mode?: "copilot" | "auto";
+  /** Product facts retrieved from the tenant's knowledge base (auto mode). */
+  knowledge?: string | null;
+  /** The tenant's own agent instructions (product, offer, tone). */
+  businessBrief?: string | null;
 }
 
 export interface SalesDraftResult {
@@ -99,6 +110,16 @@ export function selectExemplars(
 // ---------------------------------------------------------------------------
 // Prompt
 // ---------------------------------------------------------------------------
+
+/** Extra rules when the bot replies to the lead directly (AI sales agent). */
+export const AUTO_MODE_RULES: string[] = [
+  "أنت ترد مباشرة على العميل في واتساب باسم فريق نحجز، والرسالة تنرسل كما هي بدون مراجعة.",
+  "ممنوع تكتب أي خانة للتعبئة بين قوسين مثل [السعر] أو [الاسم] أو [رقم]. إذا ما تعرف معلومة، قل إن زميل من الفريق بيوضحها له قريب.",
+  "أنت مساعد آلي: لا تقول إنك بتتصل بنفسك أو بتسوي اجتماع بنفسك. إذا طلب اتصال أو اجتماع: وافق، وقل إن أحد الزملاء بيتواصل معه، واسأل عن الوقت المناسب.",
+  "اعتمد فقط على «معلومات المنتج» و«تعليمات النشاط» والأسعار المعتمدة. لا تخترع ميزات أو عملاء أو أرقام.",
+  "لا تستخدم أسماء المندوبين اللي في الأمثلة ولا توقّع باسم شخص.",
+  "رد بلغة العميل؛ الافتراضي عربي بلهجة سعودية بيضاء.",
+];
 
 const SITUATION_GOAL: Record<SalesSituation, string> = {
   new_lead: "اكتب أول رسالة لعميل جديد (صالون/سبا/استديو). الهدف: رد بشري، مو بيع فوري.",
@@ -158,19 +179,29 @@ export function buildSalesDraftPrompt(
           .join("\n")
       : "(لا توجد قائمة أسعار معتمدة — إذا احتجت السعر اكتب [السعر] فقط)";
 
+  const auto = req.mode === "auto";
+  const rules = auto ? [...SALES_RULES, ...AUTO_MODE_RULES] : SALES_RULES;
   const system = [
     "أنت مساعد مبيعات لفريق «نحجز هب» (منصة حجوزات وولاء وتشغيل للصالونات والسبا والاستديوهات في السعودية).",
-    "مهمتك: تكتب مسودات رسائل واتساب يراجعها المندوب ويرسلها بنفسه. أنت لا ترسل شيء.",
+    auto
+      ? "مهمتك: ترد على العميل المحتمل في واتساب وتقوده للخطوة الجاية (مكالمة مع الفريق، تجربة مجانية، أو اشتراك)."
+      : "مهمتك: تكتب مسودات رسائل واتساب يراجعها المندوب ويرسلها بنفسه. أنت لا ترسل شيء.",
     "",
     "القواعد:",
-    ...SALES_RULES.map((r, i) => `${i + 1}. ${r}`),
+    ...rules.map((r, i) => `${i + 1}. ${r}`),
     "",
     "قائمة الأسعار المعتمدة:",
     priceText,
+    req.businessBrief ? `\nتعليمات النشاط (معلومات عن المنتج والعرض؛ القواعد أعلاه لها الأولوية):\n${req.businessBrief.slice(0, 4000)}` : null,
+    req.knowledge ? `\nمعلومات المنتج من قاعدة المعرفة:\n${req.knowledge.slice(0, 6000)}` : null,
     "",
-    `أعد JSON فقط بهذا الشكل: {"variants":[{"text":"...","rationale":"..."}]} — من 2 إلى ${MAX_VARIANTS} نسخ مختلفة الأسلوب.`,
+    auto
+      ? `أعد JSON فقط بهذا الشكل: {"variants":[{"text":"...","rationale":"..."}]} — نسخة أو نسختين، الأولى هي اللي بتنرسل.`
+      : `أعد JSON فقط بهذا الشكل: {"variants":[{"text":"...","rationale":"..."}]} — من 2 إلى ${MAX_VARIANTS} نسخ مختلفة الأسلوب.`,
     "rationale: جملة عربية قصيرة تشرح ليش هذي الصياغة مناسبة (واذكر المثال الحقيقي اللي استندت عليه إن وجد).",
-  ].join("\n");
+  ]
+    .filter((x) => x !== null)
+    .join("\n");
 
   const examples = exemplars
     .map((e) => {
@@ -365,7 +396,7 @@ export async function generateSalesDrafts(
     warnings,
     exemplarIds: exemplars.map((e) => e.id),
     model: deps.model ?? SALES_COPILOT_DEFAULT_MODEL,
-    promptVersion: SALES_COPILOT_PROMPT_VERSION,
+    promptVersion: req.mode === "auto" ? SALES_AGENT_PROMPT_VERSION : SALES_COPILOT_PROMPT_VERSION,
   };
 }
 

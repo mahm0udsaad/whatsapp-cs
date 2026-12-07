@@ -99,6 +99,19 @@ function reasonStyle(reason?: string | null): {
         className: "bg-amber-100 text-amber-800 border-amber-200",
         icon: AlertTriangle,
       };
+    case "lead_wants_call":
+      return {
+        label: "يبغى مكالمة",
+        className: "bg-rose-100 text-rose-800 border-rose-200",
+        icon: ShieldAlert,
+      };
+    case "lead_meeting":
+    case "sales_needs_human":
+      return {
+        label: reason === "lead_meeting" ? "يرتب اجتماع" : "رد يحتاج مراجعة",
+        className: "bg-amber-100 text-amber-800 border-amber-200",
+        icon: AlertTriangle,
+      };
     case "ai_error":
       return {
         label: "البوت تعطّل — رد يدوياً",

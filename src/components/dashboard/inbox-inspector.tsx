@@ -256,6 +256,14 @@ export function InboxInspector({
     switch (order.escalation_reason) {
       case "knowledge_gap":
         return { label: "ثغرة معرفية", tone: "bg-amber-100 text-amber-800" };
+      case "lead_wants_call":
+        return { label: "يبغى مكالمة", tone: "bg-rose-100 text-rose-800" };
+      case "lead_meeting":
+        return { label: "يرتب اجتماع", tone: "bg-amber-100 text-amber-800" };
+      case "sales_needs_human":
+        return { label: "رد يحتاج مراجعة", tone: "bg-amber-100 text-amber-800" };
+      case "paying_client":
+        return { label: "عميل حالي", tone: "bg-blue-100 text-blue-800" };
       case "ai_error":
         return { label: "البوت تعطّل — رد يدوياً", tone: "bg-rose-100 text-rose-800" };
       case "sensitive":

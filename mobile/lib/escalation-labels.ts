@@ -20,6 +20,14 @@ const DICT: Record<string, Entry> = {
     tone: "warn",
   },
   // Emitted by other escalation paths (SLA sweep, AI orchestrator direct calls)
+  // Emitted by the AI sales agent (src/lib/sales-agent.ts)
+  lead_wants_call: { label: "العميل يبغى مكالمة — اتصل عليه", tone: "danger" },
+  lead_meeting: { label: "العميل يرتب اجتماع — أكّد الموعد", tone: "warn" },
+  paying_client: { label: "عميل حالي (مشترك) — تابع معه", tone: "info" },
+  sales_needs_human: {
+    label: "البوت جهّز رد يحتاج مراجعتك (سعر أو معلومة ناقصة)",
+    tone: "warn",
+  },
   ai_error: {
     label: "البوت تعطّل ولم يرسل رداً — استلم المحادثة وردّ يدوياً",
     tone: "danger",
