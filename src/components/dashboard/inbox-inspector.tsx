@@ -256,6 +256,8 @@ export function InboxInspector({
     switch (order.escalation_reason) {
       case "knowledge_gap":
         return { label: "ثغرة معرفية", tone: "bg-amber-100 text-amber-800" };
+      case "ai_error":
+        return { label: "البوت تعطّل — رد يدوياً", tone: "bg-rose-100 text-rose-800" };
       case "sensitive":
         return { label: "موقف حساس", tone: "bg-rose-100 text-rose-800" };
       case "customer_asked_human":

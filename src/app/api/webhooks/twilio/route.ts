@@ -661,8 +661,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       Date.now() - startTime,
       error instanceof Error ? error.message : "Unknown error"
     );
-    const msg = "عذراً، حدث خطأ. / Sorry, an error occurred.";
-    return new NextResponse(generateTwiMLResponse(msg), {
+    // Never reply to the customer with an error message; the failure is
+    // logged above and the message is already persisted (or Twilio retries).
+    return new NextResponse(EMPTY_TWIML, {
       status: 500,
       headers: { "Content-Type": "application/xml" },
     });

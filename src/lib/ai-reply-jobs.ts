@@ -1,3 +1,4 @@
+import { escalateAiFailure } from "@/lib/ai-reply-failure";
 import { adminSupabaseClient } from "@/lib/supabase/admin";
 import { buildBusinessSupportContext } from "@/lib/customer-service";
 import { generateGeminiResponse } from "@/lib/gemini";
@@ -719,12 +720,25 @@ export async function processPendingAIReplyJobs(limit = 10, inboundMessageId?: s
         aiUncertain = result.aiUncertain === true;
         botLabelIds = result.labelIds ?? [];
         botNewLabels = result.newLabels ?? [];
-      } catch {
-        responseText =
-          userLanguage === "ar"
-            ? "عذراً، حدث خطأ. يرجى المحاولة لاحقاً."
-            : "Sorry, an error occurred. Please try again later.";
-        reply = { type: "text", content: responseText };
+      } catch (aiError) {
+        // Never send an error to the customer. Hand the message to the
+        // humans (push + red banner in the chat) and stop here.
+        console.error(
+          `[ai-reply] generation failed for conversation ${job.conversation_id}; escalating to humans:`,
+          aiError instanceof Error ? aiError.message : aiError
+        );
+        await escalateAiFailure({
+          jobId: job.id,
+          restaurantId: job.restaurant_id,
+          conversationId: job.conversation_id,
+          customerPhone:
+            (job.payload as { customerPhone?: string | null })?.customerPhone || "",
+          customerName: conversation?.customer_name ?? null,
+          inboundContent: inboundMessage.content,
+          error: aiError,
+        });
+        processed += 1;
+        continue;
       }
 
       // -----------------------------------------------------------------

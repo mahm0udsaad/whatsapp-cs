@@ -20,6 +20,10 @@ const DICT: Record<string, Entry> = {
     tone: "warn",
   },
   // Emitted by other escalation paths (SLA sweep, AI orchestrator direct calls)
+  ai_error: {
+    label: "البوت تعطّل ولم يرسل رداً — استلم المحادثة وردّ يدوياً",
+    tone: "danger",
+  },
   sla_breach: { label: "الرد تأخر أكثر من اللازم", tone: "warn" },
   // Legacy / alternate synonyms kept for backwards compat with historical rows.
   human_request: { label: "العميل طلب التحدث مع موظف", tone: "danger" },
