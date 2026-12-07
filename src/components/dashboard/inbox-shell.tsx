@@ -99,6 +99,12 @@ function reasonStyle(reason?: string | null): {
         className: "bg-amber-100 text-amber-800 border-amber-200",
         icon: AlertTriangle,
       };
+    case "ai_error":
+      return {
+        label: "البوت تعطّل — رد يدوياً",
+        className: "bg-rose-100 text-rose-800 border-rose-200",
+        icon: ShieldAlert,
+      };
     case "sensitive":
       return {
         label: "موقف حساس",
