@@ -14,7 +14,7 @@
 import type { SalesDraftKind } from "./types";
 import type { SalesSituation } from "./sales-signals";
 
-export const SALES_PLAYBOOK_VERSION = "2026-12-06.1";
+export const SALES_PLAYBOOK_VERSION = "2026-12-07.1";
 
 export type ExemplarOutcome = "won" | "engaged" | "ignored";
 
@@ -41,8 +41,8 @@ export const SALES_RULES: string[] = [
   "إذا رد موظف/استقبال: اشكره واطلب رقم الإدارة أو صاحبة الصالون بلطف.",
   "إذا قال العميل مو الحين/بعد شهرين/مشغول: لا تضغط ولا تهدد بارتفاع السعر. اتفق على موعد متابعة محدد واختم بلطف.",
   "التجربة المجانية: جهزها نفس اليوم، تابع في اليوم الثاني بسؤال (تحتاجين مساعدة؟)، وفي آخر يوم ذكّر بلطف وبصدق أن التجربة تنتهي.",
-  "لا تذكر أي سعر إلا إذا كان موجود في قائمة الأسعار المعطاة. إذا ما فيه قائمة أسعار اكتب [السعر] ليعبّيه المندوب.",
-  "لا تقول إننا نسوّق للعميل أو ندير إعلاناته أو نضمن له عملاء. نحن منصة حجز وتنظيم وولاء، ونقدم استشارات تسويقية فقط.",
+  "لا تذكر أي سعر إلا إذا كان موجود في قائمة الأسعار المعطاة. إذا ما فيه قائمة أسعار اكتب [السعر] ليعبّيه المندوب. لا تفاوض ولا تعطي خصم من عندك.",
+  "لا تقول إننا نسوّق للعميل أو ندير إعلاناته أو نضمن له عملاء. نحن منصة حجز وتنظيم وولاء، والجانب التسويقي عندنا خطة تسويقية استشارية فقط (نعطيه خطة ونصائح، والتنفيذ عليه).",
   "لا تطلب أبداً كلمة مرور أو رمز تحقق (OTP) أو كود يوصل للعميل، ولا ترسل بيانات دخول في الرسالة.",
   "لا تخترع ميزات أو أسماء عملاء أو أرقام. لا تكتب أرقام جوالات.",
   "إذا كل ردود العميل ردود آلية (رسالة ترحيب الصالون)، اعتبر أنه ما رد إنسان للحين واكتب متابعة قصيرة مختلفة عن الرسالة الأولى.",
@@ -235,19 +235,32 @@ export const SALES_EXEMPLARS: SalesExemplar[] = [
 export interface PriceBookEntry {
   label: string;
   amountSar: number;
+  /** Struck-through original price ("999 بدل 1149"). Allowed in a draft only as the old price. */
+  originalSar?: number;
   note?: string;
 }
 
 /**
- * Read the allowed price list from SALES_COPILOT_PRICE_BOOK (JSON array of
- * {label, amountSar, note?}). Empty by default: until the owner confirms the
- * prices (open question in design.md) drafts use the [السعر] placeholder.
+ * The prices confirmed by the owner (2026-12-07): باقة نمو الأعمال is 999 SAR
+ * instead of 1149 SAR. Any other number in a draft is replaced by [السعر].
  */
-export function loadPriceBook(raw: string | undefined = process.env.SALES_COPILOT_PRICE_BOOK): PriceBookEntry[] {
-  if (!raw) return [];
+export const DEFAULT_PRICE_BOOK: PriceBookEntry[] = [
+  { label: "باقة نمو الأعمال", amountSar: 999, originalSar: 1149 },
+];
+
+/**
+ * The allowed price list. SALES_COPILOT_PRICE_BOOK (JSON array of
+ * {label, amountSar, originalSar?, note?}) overrides the default; set it to
+ * "[]" to force the [السعر] placeholder everywhere. Unreadable values fall
+ * back to the default so a config typo never lets invented prices through.
+ */
+export function loadPriceBook(
+  raw: string | undefined = process.env.SALES_COPILOT_PRICE_BOOK
+): PriceBookEntry[] {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_PRICE_BOOK;
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return DEFAULT_PRICE_BOOK;
     return parsed
       .filter(
         (e): e is PriceBookEntry =>
@@ -256,8 +269,25 @@ export function loadPriceBook(raw: string | undefined = process.env.SALES_COPILO
           typeof (e as PriceBookEntry).amountSar === "number" &&
           Number.isFinite((e as PriceBookEntry).amountSar)
       )
-      .map((e) => ({ label: e.label, amountSar: e.amountSar, note: e.note }));
+      .map((e) => {
+        const entry: PriceBookEntry = { label: e.label, amountSar: e.amountSar };
+        if (typeof e.originalSar === "number" && Number.isFinite(e.originalSar)) {
+          entry.originalSar = e.originalSar;
+        }
+        if (typeof e.note === "string") entry.note = e.note;
+        return entry;
+      });
   } catch {
-    return [];
+    return DEFAULT_PRICE_BOOK;
   }
+}
+
+/** Every amount a draft may contain (current and struck-through prices). */
+export function allowedPriceAmounts(book: PriceBookEntry[]): Set<number> {
+  const out = new Set<number>();
+  for (const p of book) {
+    out.add(p.amountSar);
+    if (p.originalSar !== undefined) out.add(p.originalSar);
+  }
+  return out;
 }

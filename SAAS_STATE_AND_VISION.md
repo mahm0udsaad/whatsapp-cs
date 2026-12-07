@@ -387,6 +387,13 @@ The mobile inbox is organised around "whose turn is it":
 - The app uploads chat attachments (files, videos, voice notes) straight to the `whatsapp-media` bucket: `POST /api/mobile/inbox/conversations/:id/upload-url` (same claim checks as reply) returns a signed upload URL for a server-chosen tenant/conversation path, the phone PUTs the file from disk, then calls the reply route with the `storagePath`. The older multipart `upload` route stays for app bundles that predate this; it cannot take video-sized files because serverless request bodies are capped at a few MB.
 - WhatsApp's 16 MB media limit (`MAX_OUTBOUND_MEDIA_BYTES`) is checked in the app at pick/upload time and again in the reply route against the size storage reports.
 
+### 5.14 Sales Copilot (مساعد المبيعات) — Nehgz Hub internal, branch only
+
+- Drafts (never sends) the next sales WhatsApp message for the Nehgz Hub reps: opener, reply or follow-up, 2–3 variants. Built from a playbook and redacted real exemplars (in-context learning, no fine-tuning). Analysis and design: `docs/sales-agent/`.
+- Server: `src/lib/sales-signals.ts` (situation classifier, auto-reply detection, chat parser), `sales-playbook.ts` (rules, exemplars, price list: نمو الأعمال 999 بدل 1149), `sales-copilot.ts` (prompt + `lintDraft` guardrails: no credentials/OTP, no unlisted prices, no "we do your marketing"), `sales-copilot-service.ts`. Routes under `/api/mobile/sales-copilot/*` (status, draft, feedback) plus dashboard twins.
+- Mobile: "اقترح رد" chip in the conversation composer and a paste screen for chats from the WhatsApp Business app. Pure JS, OTA-safe.
+- Gated per tenant by `SALES_COPILOT_RESTAURANT_IDS`; LLM runs only on a rep's tap, never in the webhook. Draft log table `sales_drafts` (migration `20261206000000`, not applied).
+
 ---
 
 ## 6. Migration Layer

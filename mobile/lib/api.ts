@@ -1491,3 +1491,74 @@ export async function generatePostImage(opts: {
     timeoutMs: 90_000,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Sales copilot (مساعد المبيعات). Drafts only — nothing here sends a message.
+// ---------------------------------------------------------------------------
+
+export type SalesDraftKind = "opener" | "reply" | "follow_up";
+
+export interface SalesDraftVariant {
+  text: string;
+  rationale: string;
+  warnings: string[];
+}
+
+export interface SalesDraftResponse {
+  draftId: string | null;
+  kind: SalesDraftKind;
+  situation: string;
+  signals: string[];
+  variants: SalesDraftVariant[];
+  warnings: string[];
+  exemplarIds: string[];
+  model: string;
+  promptVersion: string;
+}
+
+export interface SalesDraftInput {
+  conversationId?: string;
+  transcript?: string;
+  restaurantId?: string;
+  repNames?: string[];
+  repName?: string;
+  kind?: SalesDraftKind;
+  instruction?: string;
+  lead?: { businessType?: string | null; city?: string | null; notes?: string | null };
+}
+
+export interface SalesDraftFeedback {
+  status: "used" | "edited" | "rejected";
+  chosenVariant?: number | null;
+  finalText?: string | null;
+  note?: string | null;
+}
+
+export async function getSalesCopilotStatus(
+  restaurantId: string
+): Promise<{ enabled: boolean }> {
+  return apiFetch(
+    `/api/mobile/sales-copilot/status?restaurantId=${encodeURIComponent(restaurantId)}`
+  ) as Promise<{ enabled: boolean }>;
+}
+
+export async function draftSalesMessage(
+  input: SalesDraftInput
+): Promise<SalesDraftResponse> {
+  return apiFetch(`/api/mobile/sales-copilot/draft`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    timeoutMs: 60_000,
+  }) as Promise<SalesDraftResponse>;
+}
+
+export async function sendSalesDraftFeedback(
+  draftId: string,
+  feedback: SalesDraftFeedback
+) {
+  return apiFetch(`/api/mobile/sales-copilot/drafts/${draftId}`, {
+    method: "PATCH",
+    body: JSON.stringify(feedback),
+    timeoutMs: 15_000,
+  });
+}

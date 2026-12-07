@@ -23,6 +23,7 @@ import {
   SALES_EXEMPLARS,
   SALES_PLAYBOOK_VERSION,
   SALES_RULES,
+  allowedPriceAmounts,
   type PriceBookEntry,
   type SalesExemplar,
 } from "./sales-playbook";
@@ -150,7 +151,10 @@ export function buildSalesDraftPrompt(
   const priceText =
     priceBook.length > 0
       ? priceBook
-          .map((p) => `- ${p.label}: ${p.amountSar} ريال${p.note ? ` (${p.note})` : ""}`)
+          .map(
+            (p) =>
+              `- ${p.label}: ${p.amountSar} ريال${p.originalSar ? ` بدل ${p.originalSar} ريال` : ""}${p.note ? ` (${p.note})` : ""}`
+          )
           .join("\n")
       : "(لا توجد قائمة أسعار معتمدة — إذا احتجت السعر اكتب [السعر] فقط)";
 
@@ -261,7 +265,7 @@ export function lintDraft(
   const blocked: string[] = [];
   const warnings: string[] = [];
   let text = (input || "").trim();
-  const allowed = new Set((opts.priceBook ?? []).map((p) => p.amountSar));
+  const allowed = allowedPriceAmounts(opts.priceBook ?? []);
 
   if (RE_CREDENTIALS.test(normalizeDigits(text))) {
     blocked.push("يطلب أو يذكر كلمة مرور / رمز تحقق");

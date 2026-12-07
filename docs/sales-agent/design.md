@@ -2,7 +2,9 @@
 
 Status: MVP prototype on branch `claude/sales-ai-agent-14ca1a`. Not deployed, migration not applied.
 
-**Built so far:** `sales-signals.ts`, `sales-playbook.ts`, `sales-copilot.ts` (with tests), the `POST /draft` route, the `sales_drafts` migration and types. **Not built yet:** the `PATCH` feedback route, the inbox "✨ اقترح رد" button, and the paste page (`sales-draft-panel.tsx`). Those rows in §3 are the plan.
+**Built:** `sales-signals.ts`, `sales-playbook.ts` (with the confirmed price list), `sales-copilot.ts`, `sales-copilot-service.ts` (all with tests); the dashboard and mobile `draft` + feedback routes and a mobile `status` route; the `sales_drafts` migration and types; the **mobile UI** (a "اقترح رد" button in the conversation composer and a paste screen). **Not built:** the web dashboard UI (reps use the mobile app, decision 5), CRM reads (decision 6, waiting for access).
+
+**To switch it on:** apply the migration, set `SALES_COPILOT_RESTAURANT_IDS` to the Nehgz Hub restaurant id on Vercel (optionally `SALES_COPILOT_MODEL` / `SALES_COPILOT_PRICE_BOOK`), deploy, and ship the mobile change (pure JS, no new native modules, so it is OTA-safe). Every other tenant sees nothing: the button and the paste entry only render when `/api/mobile/sales-copilot/status` says `enabled`.
 Read first: [analysis-2026-12.md](analysis-2026-12.md).
 
 ## 1. What it does
@@ -17,9 +19,9 @@ and returns 2–3 variants, each with a one-line reason ("this mirrors how CC-E 
 
 **It never sends.** A human picks a variant, edits it and sends it from the inbox composer or the WhatsApp Business app. Nothing is queued to Twilio, and no campaign is triggered.
 
-### Where it shows up
-1. **Dashboard inbox** (`/dashboard/inbox`): a "✨ اقترح رد" button next to the composer for conversations in human mode. Choosing a variant fills the composer; the rep still presses send.
-2. **Paste mode** (`/dashboard/sales-copilot`): the rep pastes a chat copied or exported from the WhatsApp Business app and gets drafts. This is needed because the real sales chats live in the WhatsApp Business app today, not in our DB (see the analysis, §1).
+### Where it shows up (mobile app, decision 5)
+1. **Conversation screen** (`mobile/app/(app)/inbox/[id].tsx`): a "✨ اقترح رد" chip above the composer when the rep has claimed the conversation. It opens a sheet with 2–3 variants (type: auto / opener / reply / follow-up, plus an optional steer such as "اعرض التجربة المجانية"). "استخدم" fills the composer; the rep edits and presses send. On send the app logs whether the draft was sent as is (`used`) or changed (`edited`).
+2. **Paste mode** (`mobile/app/(app)/inbox/sales-copilot.tsx`, the ✨ button in the inbox header): the rep pastes a chat copied or exported (without media) from the WhatsApp Business app, or leaves it empty for a first message, and gets drafts with "نسخ / مشاركة". This is needed because the real sales chats live in the WhatsApp Business app, not in our DB, and there is no import (decision 1).
 
 ## 2. How it "learns" from the real chats: retrieval and a playbook, not fine-tuning
 
@@ -36,11 +38,11 @@ A deterministic classifier (`classifySalesSituation`) reads the conversation and
 
 `new_lead` · `opener_no_reply` · `auto_reply_only` · `price_question` · `meeting_scheduling` · `call_requested` · `timing_objection` · `gatekeeper` · `trial_active` · `trial_last_day` · `post_sale` · `general_reply`
 
-Each exemplar is tagged with the situations it fits and with its outcome (`won` / `engaged` / `ignored`). Retrieval takes the top-k `won` and `engaged` exemplars for the situation and keeps one `ignored` one as an explicit "don't write like this". Version 1 uses tags. Version 2 can switch to embeddings over the full imported history (`rag.ts` already embeds with `gemini-embedding-001`) once that history is in the DB.
+Each exemplar is tagged with the situations it fits and with its outcome (`won` / `engaged` / `ignored`). Retrieval takes the top-k `won` and `engaged` exemplars for the situation and keeps one `ignored` one as an explicit "don't write like this". Version 1 uses tags. Version 2 can switch to embeddings (`rag.ts` already embeds with `gemini-embedding-001`) once enough logged drafts exist.
 
 ### Where the exemplars come from
 - **v1 (this MVP):** a hand-curated, **redacted** set in `src/lib/sales-playbook.ts`, built from the 15 chats read for the analysis. No names, numbers or business names.
-- **v2:** the sales number's WhatsApp history imported into the DB through the existing **wa-export** service (puppeteer WhatsApp Web) and `export-ingest.ts`, with WhatsApp Business **labels** added to the export. Exemplars are then mined automatically: for each chat, outcome = label (عميل حالي → won, مهتم → engaged, else dialogue/no-dialogue from `sales-signals.ts` metrics). This is the "database collected from a web browser". Needs the user's OK and a QR scan (open question 1).
+- **v2 (no import, decision 1):** learn from what the reps actually send. `sales_drafts` logs every draft with the situation, the chosen variant and the final sent text. Drafts that were `used` or lightly `edited` in chats that later get the عميل حالي label become new exemplars after a manual review; `rejected` ones show which rules or exemplars to fix. Paste mode is the source of these logs for chats in the WhatsApp Business app.
 
 ## 3. Components (MVP)
 
@@ -49,10 +51,14 @@ Each exemplar is tagged with the situations it fits and with its outcome (`won` 
 | `src/lib/sales-signals.ts` | Pure functions. Auto-reply detection, per-chat metrics (who started, dialogue, reply lag), situation classifier, parser for WhatsApp chat text exports and copy-paste |
 | `src/lib/sales-playbook.ts` | Pure data. Rules, redacted exemplars, forbidden patterns, optional price list |
 | `src/lib/sales-copilot.ts` | Exemplar selection, prompt builder, response parser, **guardrail lint**, `generateSalesDrafts()` with an injectable model call |
-| `src/app/api/dashboard/sales-copilot/draft/route.ts` | `POST {conversationId}` or `{transcript, repNames}`. Checks auth, membership and the feature flag, loads tenant-scoped history, generates, best-effort logs to `sales_drafts` |
-| `src/app/api/dashboard/sales-copilot/drafts/[id]/route.ts` | `PATCH {status, finalText}`: feedback (used / edited / rejected) |
+| `src/lib/sales-copilot-service.ts` | Shared server glue: membership check (owner or active team member), feature flag, tenant-scoped history load, transcript parsing, draft logging, feedback validation |
+| `src/app/api/mobile/sales-copilot/draft/route.ts` (and the `dashboard` twin) | `POST {conversationId}` or `{transcript, restaurantId, repNames, lead?}` → drafts; best-effort log to `sales_drafts` |
+| `src/app/api/mobile/sales-copilot/drafts/[id]/route.ts` (and the `dashboard` twin) | `PATCH {status, chosenVariant?, finalText?, note?}`: feedback (used / edited / rejected) |
+| `src/app/api/mobile/sales-copilot/status/route.ts` | `GET ?restaurantId=` → `{enabled}`, so the UI stays hidden for other tenants |
 | `supabase/migrations/20261206000000_sales_drafts.sql` | Additive `sales_drafts` table (tenant-scoped, RLS, indexes) |
-| `src/components/dashboard/sales-draft-panel.tsx` | Variant picker used by the inbox and the paste page |
+| `mobile/components/sales-copilot-sheet.tsx` | Variant picker sheet (conversation and paste modes) |
+| `mobile/app/(app)/inbox/sales-copilot.tsx` | Paste screen |
+| `mobile/lib/sales-copilot.ts` | Pure helpers: situation labels, used/edited feedback, rep-name parsing |
 
 ### Rules this follows
 - **No LLM work in the webhook.** Drafting runs only when a rep clicks, in a dashboard request. Nothing is added to `ai-reply-jobs`; the queue stays the bot's path. (If drafts should later be pre-computed when a lead replies, that becomes a job type processed by the worker, never inline.)
@@ -69,7 +75,7 @@ Each exemplar is tagged with the situations it fits and with its outcome (`won` 
 ## 4. Evaluation
 
 **Offline (before any rep uses it)**
-1. **Replay set:** about 60 real decision points from the imported history (a point where the rep replied after a human message), stratified by situation. For each one, generate drafts from the history up to that point.
+1. **Replay set:** about 60 real decision points from chats the reps paste in (no import, decision 1) (a point where the rep replied after a human message), stratified by situation. For each one, generate drafts from the history up to that point.
 2. **Blind rating by Salma or Manal**, 1–5: "would you send this as is / with small edits / not at all", with the real rep reply mixed in as a control. Target: the median draft is no worse than the real reply, and at least 70% are "send with small edits" or better.
 3. **Guardrail suite** (unit tests plus the replay set): 100% of drafts pass `lintDraft` blocks, and 0 invented prices.
 4. **Situation classifier accuracy** against hand labels on the replay set (target ≥ 85%).
@@ -80,17 +86,19 @@ Each exemplar is tagged with the situations it fits and with its outcome (`won` 
 - Downstream: share of leads reaching عميل حالي, and time to close.
 
 ## 5. What is deliberately not in the MVP
-- Pulling chats out of WhatsApp Business automatically (needs wa-export plus a QR scan by the user).
-- Writing to the CRM, or reading it through an API (none exists).
+- Pulling chats out of WhatsApp Business automatically (declined, decision 1).
+- Writing to the CRM. Reading it waits for access (decision 6).
 - Auto-sending, scheduled follow-ups, campaign creation.
-- The mobile app UI (the API is shared, so adding a mobile button later is small).
+- A web dashboard UI (the API exists; reps use the mobile app).
 
-## 6. Open questions for the user
+## 6. Decisions (answered by the owner, 2026-12-07)
 
-1. **Import the sales number's history?** May we run wa-export on the sales WhatsApp Business number (Salma scans a QR) and ingest it under the Nehgz Hub tenant, including labels? That unlocks automatic exemplar mining and the offline evaluation.
-2. **The price list:** which prices and offers are valid today (1149 annual? 999 month-end? 700/599 loyalty-only? instalments?), and is the rep allowed to negotiate? Until this is answered, drafts use `[السعر]`.
-3. **Marketing promise:** what exactly is included ("استشارات تسويقية"? partner agencies?), so the agent uses one agreed sentence.
-4. **Labels:** does عميل حالي always mean "paid"? Who applies مهتم? Can the reps label consistently (it is the outcome signal the agent learns from)?
-5. **Where the reps type:** in the WhatsApp Business app on the phone, the web dashboard, or the mobile app? This decides whether paste mode is enough or the import (question 1) is needed first.
-6. **The CRM:** can we get read access to the deals data (stage, outcome, loss reason) to join on phone number? Today it is UI-only.
-7. **Security:** agree to stop sending dashboard passwords and OTPs over WhatsApp (send a set-password link instead).
+| # | Question | Answer | What it changes |
+|---|---|---|---|
+| 1 | Import the sales number's history with wa-export? | **No.** | v2 exemplar mining from an import is off. Drafts work from (a) conversations already in our DB and (b) chats the rep pastes in. New exemplars are added by hand to `sales-playbook.ts`. |
+| 2 | The price list | **باقة نمو الأعمال: 999 SAR instead of 1149 SAR.** | `DEFAULT_PRICE_BOOK` in `sales-playbook.ts`. A draft may contain 999 (the price) and 1149 (only as the struck-through "بدل" price); any other amount becomes `[السعر]`. The rule now also says "no negotiating or discounts of your own". `SALES_COPILOT_PRICE_BOOK` still overrides it (`[]` turns prices off). |
+| 3 | Marketing promise | **A consultation marketing plan only.** | Rule wording: "خطة تسويقية استشارية فقط (نعطيه خطة ونصائح، والتنفيذ عليه)". The lint still warns on "نسوّق لك / ندير إعلاناتك / نضمن لك". |
+| 4 | Label meaning | **عميل حالي = paying clients; مهتم = leads.** | عميل حالي is the `won` outcome; مهتم is `engaged`, not won. Matches the analysis. |
+| 5 | Where the reps type | **The mobile app.** | The UI is built in the Expo app (suggest-reply sheet in the conversation screen plus a paste screen), not the web dashboard. The web route stays for later. |
+| 6 | CRM read access | **Yes.** | Pending: the CRM is a separate Supabase project that our connector cannot see. Needs a read-only key or the project added to the org. Not used by the MVP. |
+| 7 | Stop sending passwords/OTPs over WhatsApp | **Yes.** | `lintDraft` blocks any draft that asks for or contains credentials or a code; onboarding should send a set-password link instead. |

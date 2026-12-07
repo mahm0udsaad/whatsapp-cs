@@ -12,6 +12,9 @@ export const qk = {
 
   shifts: (teamMemberId: string) => ["shifts", teamMemberId] as const,
 
+  salesCopilotStatus: (restaurantId: string) =>
+    ["sales-copilot-status", restaurantId] as const,
+
   // ---- manager surface ----
   aiStatus: (restaurantId: string) =>
     ["manager", "ai-status", restaurantId] as const,

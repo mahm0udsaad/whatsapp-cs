@@ -27,6 +27,7 @@ import { NewChatSheet } from "../../../components/new-chat-sheet";
 import { FollowUpSheet } from "../../../components/follow-up-sheet";
 import {
   asArray,
+  getSalesCopilotStatus,
   getTeamRoster,
   listLabels,
   reassignConversation,
@@ -207,6 +208,14 @@ export default function InboxScreen() {
   const teamMemberId = member?.id ?? "";
   const manager = isManager(member);
   const searchParams = useLocalSearchParams<{ filter?: string }>();
+  const copilotStatus = useQuery({
+    queryKey: qk.salesCopilotStatus(restaurantId),
+    queryFn: () => getSalesCopilotStatus(restaurantId),
+    enabled: !!restaurantId,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const copilotEnabled = copilotStatus.data?.enabled === true;
 
   const initialFilter: Filter = useMemo(() => {
     const raw = searchParams.filter;
@@ -668,6 +677,16 @@ export default function InboxScreen() {
           >
             <Ionicons name="time" size={14} color="#16245C" />
             <Text style={styles.brandActionText}>ابدأ بالرد</Text>
+          </Pressable>
+        ) : null}
+        {copilotEnabled ? (
+          <Pressable
+            onPress={() => router.push("/inbox/sales-copilot")}
+            style={styles.copilotAction}
+            accessibilityRole="button"
+            accessibilityLabel="مساعد المبيعات: الصق محادثة من واتساب للأعمال"
+          >
+            <Ionicons name="sparkles" size={16} color={managerColors.brand} />
           </Pressable>
         ) : null}
       </View>
@@ -1603,6 +1622,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#FCBD05",
     paddingHorizontal: 12,
     paddingVertical: 7,
+  },
+  copilotAction: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#E2E8FF",
   },
   brandActionText: {
     color: "#16245C",

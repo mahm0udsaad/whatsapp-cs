@@ -36,7 +36,11 @@ import {
   type LabelColor,
   type ReplyAttachment,
   type TeamMemberRosterRow,
+  getSalesCopilotStatus,
+  sendSalesDraftFeedback,
 } from "../../../lib/api";
+import { SalesCopilotSheet } from "../../../components/sales-copilot-sheet";
+import { feedbackForSend, type PickedDraft } from "../../../lib/sales-copilot";
 import { CustomerSatisfactionModal } from "../../../components/customer-satisfaction-modal";
 import { TemplateSheet } from "../../../components/template-sheet";
 import { FollowUpSheet } from "../../../components/follow-up-sheet";
@@ -264,6 +268,17 @@ export default function ConversationDetail() {
   const [uploading, setUploading] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
   const autoOpenedTemplateRef = useRef(false);
+  // Sales copilot (only for tenants in SALES_COPILOT_RESTAURANT_IDS).
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const pickedDraftRef = useRef<PickedDraft | null>(null);
+  const copilotStatus = useQuery({
+    queryKey: qk.salesCopilotStatus(restaurantId),
+    queryFn: () => getSalesCopilotStatus(restaurantId),
+    enabled: !!restaurantId,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const copilotEnabled = copilotStatus.data?.enabled === true;
 
   const rosterQuery = useQuery({
     queryKey: qk.teamRoster(restaurantId),
@@ -989,6 +1004,16 @@ export default function ConversationDetail() {
       } | null;
       const real = resp?.message ?? null;
 
+      // Tell the sales copilot whether its draft was sent as is or edited.
+      if (source === "composer") {
+        const fb = feedbackForSend(pickedDraftRef.current, body);
+        const picked = pickedDraftRef.current;
+        pickedDraftRef.current = null;
+        if (fb && picked) {
+          void sendSalesDraftFeedback(picked.draftId, fb).catch(() => {});
+        }
+      }
+
       qc.setQueryData<ConvPayload>(queryKey, (prev) => {
         if (!prev) return prev;
         const withoutTemp = prev.messages.filter((m) => m.id !== tempId);
@@ -1389,8 +1414,25 @@ export default function ConversationDetail() {
           onPickImage={pickImage}
           onPickDocument={pickDocument}
           onClearPendingFile={() => setPendingFile(null)}
+          onSuggest={copilotEnabled ? () => setCopilotOpen(true) : undefined}
         />
       </KeyboardAvoidingView>
+
+      {copilotEnabled && id ? (
+        <SalesCopilotSheet
+          visible={copilotOpen}
+          onClose={() => setCopilotOpen(false)}
+          source={{ conversationId: id }}
+          repName={member?.full_name ?? null}
+          onUse={(draftText, meta) => {
+            setText(draftText);
+            pickedDraftRef.current = meta.draftId
+              ? { draftId: meta.draftId, variantIndex: meta.variantIndex, text: draftText }
+              : null;
+            setCopilotOpen(false);
+          }}
+        />
+      ) : null}
 
       <TemplateSheet
         visible={templateOpen}
@@ -2421,6 +2463,7 @@ function Footer({
   onPickImage,
   onPickDocument,
   onClearPendingFile,
+  onSuggest,
 }: {
   mode: "unassigned" | "human" | "bot";
   isMine: boolean;
@@ -2437,6 +2480,7 @@ function Footer({
   onPickImage: () => void;
   onPickDocument: () => void;
   onClearPendingFile: () => void;
+  onSuggest?: () => void;
 }) {
   if (mode === "unassigned") {
     return (
@@ -2493,6 +2537,7 @@ function Footer({
         onPickImage={onPickImage}
         onPickDocument={onPickDocument}
         onClearPendingFile={onClearPendingFile}
+        onSuggest={onSuggest}
       />
     );
   }
@@ -2565,6 +2610,7 @@ function Composer({
   onPickImage,
   onPickDocument,
   onClearPendingFile,
+  onSuggest,
 }: {
   sending: boolean;
   text: string;
@@ -2576,6 +2622,7 @@ function Composer({
   onPickImage: () => void;
   onPickDocument: () => void;
   onClearPendingFile: () => void;
+  onSuggest?: () => void;
 }) {
   const voice = useVoiceRecorder();
 
@@ -2642,6 +2689,19 @@ function Composer({
           </Pressable>
         </View>
       )}
+      {onSuggest && !voice.active ? (
+        <Pressable
+          onPress={onSuggest}
+          disabled={sending}
+          accessibilityRole="button"
+          accessibilityLabel="اقترح رد من مساعد المبيعات"
+          className="mb-2 flex-row-reverse items-center gap-1.5 self-end rounded-full border px-3 py-1.5"
+          style={{ borderColor: managerColors.border, backgroundColor: managerColors.brandSoft }}
+        >
+          <Ionicons name="sparkles" size={14} color={managerColors.brand} />
+          <Text className="text-xs font-bold text-[#011F91]">اقترح رد</Text>
+        </Pressable>
+      ) : null}
       {voice.active ? (
         <VoiceRecordingBar
           durationMs={voice.durationMs}

@@ -8,7 +8,7 @@ import {
   selectExemplars,
   type CompleteFn,
 } from "@/lib/sales-copilot";
-import { SALES_EXEMPLARS, loadPriceBook } from "@/lib/sales-playbook";
+import { DEFAULT_PRICE_BOOK, SALES_EXEMPLARS, loadPriceBook } from "@/lib/sales-playbook";
 import { classifySalesSituation, SALES_SITUATIONS, type SalesMessage } from "@/lib/sales-signals";
 
 const us = (text: string): SalesMessage => ({ from: "us", text, at: null });
@@ -203,10 +203,44 @@ describe("generateSalesDrafts", () => {
 
 describe("loadPriceBook", () => {
   it("reads valid entries and ignores junk", () => {
-    expect(loadPriceBook('[{"label":"سنوي","amountSar":1149},{"label":"x"},5]')).toEqual([
-      { label: "سنوي", amountSar: 1149, note: undefined },
+    expect(
+      loadPriceBook('[{"label":"سنوي","amountSar":1149,"originalSar":1500},{"label":"x"},5]')
+    ).toEqual([{ label: "سنوي", amountSar: 1149, originalSar: 1500 }]);
+  });
+
+  it("defaults to the confirmed price list (نمو الأعمال 999 بدل 1149)", () => {
+    expect(loadPriceBook(undefined)).toBe(DEFAULT_PRICE_BOOK);
+    expect(loadPriceBook("not json")).toBe(DEFAULT_PRICE_BOOK);
+    expect(DEFAULT_PRICE_BOOK).toEqual([
+      { label: "باقة نمو الأعمال", amountSar: 999, originalSar: 1149 },
     ]);
-    expect(loadPriceBook("not json")).toEqual([]);
-    expect(loadPriceBook(undefined)).toEqual([]);
+  });
+
+  it("an explicit empty list disables prices", () => {
+    expect(loadPriceBook("[]")).toEqual([]);
+  });
+});
+
+describe("price book in lint and prompt", () => {
+  it("allows the current and struck-through price, replaces anything else", () => {
+    const r = lintDraft("الباقة بـ 999 ريال بدل 1149 ريال، ولو تبين بسعر 749", {
+      kind: "reply",
+      priceBook: DEFAULT_PRICE_BOOK,
+    });
+    expect(r.text).toContain("999 ريال");
+    expect(r.text).toContain("1149 ريال");
+    expect(r.text).not.toContain("749");
+    expect(r.text).toContain("[السعر]");
+  });
+
+  it("shows the original price in the system prompt", () => {
+    const s = classifySalesSituation([], new Date());
+    const { system } = buildSalesDraftPrompt(
+      { messages: [], priceBook: DEFAULT_PRICE_BOOK },
+      s,
+      [],
+      "opener"
+    );
+    expect(system).toContain("باقة نمو الأعمال: 999 ريال بدل 1149 ريال");
   });
 });
